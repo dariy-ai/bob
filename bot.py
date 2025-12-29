@@ -145,6 +145,13 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # "/ls `path` - List directory contents\n"
         # "/cat `file` - Show file contents\n"
         # "/download `file` - Download file\n\n"
+        "*Minecraft:*\n"
+        "/mcstats [server] [days] - Show Minecraft server stats\n"
+        "  Examples:\n"
+        "  /mcstats - All servers, last 30 days\n"
+        "  /mcstats 7 - All servers, last 7 days\n"
+        "  /mcstats creative - Creative server, last 30 days\n"
+        "  /mcstats survival 14 - Survival server, last 14 days\n\n"
         "*Bot Management:*\n"
         "/help - Show this help message\n"
         "/ping - Check bot responsiveness\n"
@@ -450,6 +457,115 @@ async def uptime_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"❌ Error: {str(e)}")
 
 
+@require_auth
+async def test_error(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Test command that always fails - for testing error handling"""
+    try:
+        # This will cause a division by zero error
+        result = 1 / 0
+        await update.message.reply_text(f"Result: {result}")
+    except Exception as e:
+        logger.error(f"Error in test_error command: {e}", exc_info=True)
+        await update.message.reply_text(
+            "❌ Something went wrong. Check the logs for details."
+        )
+
+
+@require_auth
+async def minecraft_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show Minecraft server statistics"""
+    status_msg = None
+    try:
+        # Parse arguments: /mcstats [server] [days]
+        server = None
+        days = 30
+
+        if context.args:
+            # First arg could be server name or days
+            try:
+                days = int(context.args[0])
+            except ValueError:
+                # It's a server name
+                server = context.args[0]
+                if len(context.args) > 1:
+                    try:
+                        days = int(context.args[1])
+                    except ValueError:
+                        await update.message.reply_text(
+                            "❌ Invalid days argument. Usage: /mcstats [server] [days]"
+                        )
+                        return
+
+        # Send "generating..." message
+        status_msg = await update.message.reply_text("⏳ Generating Minecraft stats...")
+
+        # Build command
+        script_path = "/home/light/src/lab/scripts/minecraft-stats.py"
+        cmd = [script_path]
+
+        if server:
+            cmd.append(server)
+        cmd.append(str(days))
+
+        # Execute the script with proper PATH that includes podman
+        env = os.environ.copy()
+        env["PATH"] = "/usr/local/bin:/usr/bin:/bin:" + env.get("PATH", "")
+
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=30, env=env
+        )
+
+        output = result.stdout if result.stdout else result.stderr
+
+        if result.returncode != 0:
+            logger.error(
+                f"Minecraft stats script failed with return code {result.returncode}"
+            )
+            logger.error(f"Script output: {output}")
+            await status_msg.edit_text(
+                "❌ Something went wrong generating stats. Check the logs for details."
+            )
+            return
+
+        if not output or output.strip() == "":
+            await status_msg.edit_text("📊 No Minecraft statistics available")
+            return
+
+        # Send the formatted output
+        await status_msg.edit_text(output, parse_mode="Markdown")
+
+    except subprocess.TimeoutExpired:
+        logger.error("Minecraft stats script timed out after 30 seconds")
+        if status_msg:
+            await status_msg.edit_text(
+                "❌ Something went wrong generating stats. Check the logs for details."
+            )
+        else:
+            await update.message.reply_text(
+                "❌ Something went wrong generating stats. Check the logs for details."
+            )
+    except FileNotFoundError as e:
+        logger.error(f"Minecraft stats script not found: {e}")
+        if status_msg:
+            await status_msg.edit_text(
+                "❌ Something went wrong generating stats. Check the logs for details."
+            )
+        else:
+            await update.message.reply_text(
+                "❌ Something went wrong generating stats. Check the logs for details."
+            )
+    except Exception as e:
+        logger.error(f"Error in minecraft_stats command: {e}", exc_info=True)
+        if status_msg:
+            await status_msg.edit_text(
+                "❌ Something went wrong generating stats. Check the logs for details."
+            )
+        else:
+            await update.message.reply_text(
+                "❌ Something went wrong generating stats. Check the logs for details."
+            )
+
+
 # @require_auth
 # async def download_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
 #     """Download file"""
@@ -565,6 +681,8 @@ async def post_init(application: Application):
         # BotCommand("disk", "Disk information"),
         # BotCommand("processes", "Running processes"),
         BotCommand("uptime", "System uptime"),
+        BotCommand("testerror", "Test error handling"),
+        BotCommand("mcstats", "Minecraft server statistics"),
         BotCommand("ping", "Check bot responsiveness"),
         BotCommand("myid", "Show your user ID"),
         # BotCommand("exec", "Execute command"),
@@ -602,6 +720,8 @@ def main():
     # application.add_handler(CommandHandler("disk", disk_info))
     # application.add_handler(CommandHandler("processes", processes))
     application.add_handler(CommandHandler("uptime", uptime_info))
+    application.add_handler(CommandHandler("testerror", test_error))
+    application.add_handler(CommandHandler("mcstats", minecraft_stats))
     # application.add_handler(CommandHandler("exec", execute_command))
     # application.add_handler(CommandHandler("kill", kill_process))
     # application.add_handler(CommandHandler("ls", list_directory))
