@@ -1,0 +1,15 @@
+[Unit]
+Description=Private Telegram Bot
+After=network.target
+
+[Service]
+Type=simple
+User=light
+WorkingDirectory=/home/light/src/bob
+Environment="PATH=/home/light/src/bob/venv/bin"
+ExecStart=/home/light/src/bob/venv/bin/python3 /home/light/src/bob/bot.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
