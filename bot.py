@@ -24,6 +24,7 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+import requests
 
 # Load environment variables
 load_dotenv()
@@ -583,6 +584,35 @@ async def minecraft_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(
                 "❌ Something went wrong generating stats. Check the logs for details."
             )
+
+
+@require_auth
+async def github_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Show recent GitHub status incidents"""
+    import xml.etree.ElementTree as ET
+    try:
+        resp = requests.get(GITHUB_STATUS_RSS, timeout=10)
+        resp.raise_for_status()
+        root = ET.fromstring(resp.content)
+        items = root.findall("./channel/item")[:5]
+
+        if not items:
+            await update.message.reply_text("✅ No recent GitHub incidents found.")
+            return
+
+        msg = "📋 *GitHub Status — Recent Incidents*\n\n"
+        for item in items:
+            title = (item.findtext("title") or "").strip()
+            pub_date = (item.findtext("pubDate") or "").strip()
+            description = (item.findtext("description") or "").strip()
+            if len(description) > 200:
+                description = description[:200] + "…"
+            msg += f"*{title}*\n_{pub_date}_\n{description}\n\n"
+
+        await update.message.reply_text(msg, parse_mode="Markdown")
+    except Exception as e:
+        logger.error(f"Error in github_status command: {e}")
+        await update.message.reply_text(f"❌ Error fetching GitHub status: {str(e)}")
 
 
 # @require_auth
