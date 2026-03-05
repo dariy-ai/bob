@@ -16,6 +16,7 @@ from functools import wraps
 from typing import List, Set
 
 import psutil
+import requests
 from dotenv import load_dotenv
 from telegram import BotCommand, Update
 from telegram.ext import (
@@ -25,7 +26,6 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
-import requests
 
 # Load environment variables
 load_dotenv()
@@ -54,7 +54,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 GITHUB_STATUS_RSS = "https://www.githubstatus.com/history.rss"
-GITHUB_STATUS_STATE_FILE = "github_status_state.json"
+GITHUB_STATUS_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "github_status_state.json")
 
 
 def _load_gh_state() -> dict:
@@ -68,8 +68,18 @@ def _load_gh_state() -> dict:
 
 
 def _save_gh_state(state: dict) -> None:
-    with open(GITHUB_STATUS_STATE_FILE, "w") as f:
-        json.dump(state, f)
+    try:
+        with open(GITHUB_STATUS_STATE_FILE, "w") as f:
+            json.dump(state, f)
+    except OSError as e:
+        logger.error(f"Could not write GitHub state file: {e}")
+
+
+def _escape_md(text: str) -> str:
+    """Strip Telegram Markdown v1 special characters from external content."""
+    for ch in ("*", "_", "`", "["):
+        text = text.replace(ch, "")
+    return text
 
 
 # Decorators for access control
@@ -173,6 +183,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "  /mcstats 7 - All servers, last 7 days\n"
         "  /mcstats creative - Creative server, last 30 days\n"
         "  /mcstats survival 14 - Survival server, last 14 days\n\n"
+        "*GitHub:*\n"
+        "/ghstatus - Recent GitHub incidents & Actions status\n\n"
         "*Bot Management:*\n"
         "/help - Show this help message\n"
         "/ping - Check bot responsiveness\n"
@@ -602,9 +614,9 @@ async def github_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         msg = "📋 *GitHub Status — Recent Incidents*\n\n"
         for item in items:
-            title = (item.findtext("title") or "").strip()
-            pub_date = (item.findtext("pubDate") or "").strip()
-            description = (item.findtext("description") or "").strip()
+            title = _escape_md((item.findtext("title") or "").strip())
+            pub_date = _escape_md((item.findtext("pubDate") or "").strip())
+            description = _escape_md((item.findtext("description") or "").strip())
             if len(description) > 200:
                 description = description[:200] + "…"
             msg += f"*{title}*\n_{pub_date}_\n{description}\n\n"
@@ -647,9 +659,9 @@ async def ghstatus_poll(context: ContextTypes.DEFAULT_TYPE) -> None:
             new_items.append(item)
 
         for item in new_items[:3]:
-            title = (item.findtext("title") or "").strip()
-            pub_date = (item.findtext("pubDate") or "").strip()
-            description = (item.findtext("description") or "").strip()
+            title = _escape_md((item.findtext("title") or "").strip())
+            pub_date = _escape_md((item.findtext("pubDate") or "").strip())
+            description = _escape_md((item.findtext("description") or "").strip())
             link = (item.findtext("link") or "https://www.githubstatus.com").strip()
             if len(description) > 300:
                 description = description[:300] + "…"
@@ -798,6 +810,7 @@ async def post_init(application: Application):
         BotCommand("mcstats", "Minecraft server statistics"),
         BotCommand("ping", "Check bot responsiveness"),
         BotCommand("myid", "Show your user ID"),
+        BotCommand("ghstatus", "GitHub status & incidents"),
         # BotCommand("exec", "Execute command"),
         # BotCommand("ls", "List directory"),
         # BotCommand("cat", "Show file contents"),
@@ -835,6 +848,7 @@ def main():
     application.add_handler(CommandHandler("uptime", uptime_info))
     application.add_handler(CommandHandler("testerror", test_error))
     application.add_handler(CommandHandler("mcstats", minecraft_stats))
+    application.add_handler(CommandHandler("ghstatus", github_status))
     # application.add_handler(CommandHandler("exec", execute_command))
     # application.add_handler(CommandHandler("kill", kill_process))
     # application.add_handler(CommandHandler("ls", list_directory))
@@ -852,6 +866,8 @@ def main():
     print("🤖 Bot is starting...")
     # print(f"📊 Allowed users: {len(ALLOWED_USERS)}")
     # print(f"👑 Admin users: {len(ADMIN_USERS)}")
+
+    application.job_queue.run_repeating(ghstatus_poll, interval=300, first=10)
 
     application.run_polling(allowed_updates=Update.ALL_TYPES)
 
