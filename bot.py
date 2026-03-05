@@ -10,6 +10,7 @@ import os
 import json
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from functools import wraps
 from typing import List, Set
@@ -589,7 +590,6 @@ async def minecraft_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @require_auth
 async def github_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Show recent GitHub status incidents"""
-    import xml.etree.ElementTree as ET
     try:
         resp = requests.get(GITHUB_STATUS_RSS, timeout=10)
         resp.raise_for_status()
@@ -613,6 +613,70 @@ async def github_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         logger.error(f"Error in github_status command: {e}")
         await update.message.reply_text(f"❌ Error fetching GitHub status: {str(e)}")
+
+
+async def ghstatus_poll(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Background job: poll GitHub status RSS and notify on new entries"""
+    try:
+        resp = requests.get(GITHUB_STATUS_RSS, timeout=10)
+        resp.raise_for_status()
+        root = ET.fromstring(resp.content)
+        items = root.findall("./channel/item")
+
+        if not items:
+            return
+
+        latest_guid = (items[0].findtext("guid") or "").strip()
+        state = _load_gh_state()
+        last_guid = state.get("last_guid")
+
+        if last_guid is None:
+            # First run — seed silently
+            _save_gh_state({"last_guid": latest_guid})
+            logger.info(f"GitHub status poller seeded: {latest_guid}")
+            return
+
+        if latest_guid == last_guid:
+            return  # Nothing new
+
+        # Collect new items (up to 3, most recent first)
+        new_items = []
+        for item in items:
+            if (item.findtext("guid") or "").strip() == last_guid:
+                break
+            new_items.append(item)
+
+        for item in new_items[:3]:
+            title = (item.findtext("title") or "").strip()
+            pub_date = (item.findtext("pubDate") or "").strip()
+            description = (item.findtext("description") or "").strip()
+            link = (item.findtext("link") or "https://www.githubstatus.com").strip()
+            if len(description) > 300:
+                description = description[:300] + "…"
+
+            msg = (
+                f"🔴 *GitHub Status Update*\n\n"
+                f"*{title}*\n"
+                f"_{pub_date}_\n\n"
+                f"{description}\n\n"
+                f"{link}"
+            )
+
+            for user_id in ALLOWED_USERS:
+                try:
+                    await context.bot.send_message(
+                        chat_id=user_id,
+                        text=msg,
+                        parse_mode="Markdown",
+                    )
+                except Exception as e:
+                    logger.error(f"Failed to notify {user_id} of GitHub status: {e}")
+
+        _save_gh_state({"last_guid": latest_guid})
+        logger.info(f"GitHub status: {len(new_items)} new item(s), GUID updated to {latest_guid}")
+
+    except Exception as e:
+        logger.error(f"Error in ghstatus_poll: {e}")
 
 
 # @require_auth
