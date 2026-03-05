@@ -628,7 +628,7 @@ async def github_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
             link = (item.findtext("link") or "").strip()
             if len(description) > 200:
                 description = description[:200] + "…"
-            msg += f"*{title}*\n_{pub_date}_\n{description}"
+            msg += f"*{title}*\n> {description}"
             if link:
                 msg += f"\n{link}"
             msg += "\n\n"
