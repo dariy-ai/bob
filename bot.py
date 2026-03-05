@@ -7,6 +7,7 @@ A full-featured bot with access control, system monitoring, and remote managemen
 import asyncio
 import logging
 import os
+import json
 import subprocess
 import sys
 from datetime import datetime
@@ -49,6 +50,24 @@ logging.basicConfig(
     handlers=[logging.FileHandler("bot.log"), logging.StreamHandler(sys.stdout)],
 )
 logger = logging.getLogger(__name__)
+
+GITHUB_STATUS_RSS = "https://www.githubstatus.com/history.rss"
+GITHUB_STATUS_STATE_FILE = "github_status_state.json"
+
+
+def _load_gh_state() -> dict:
+    if os.path.exists(GITHUB_STATUS_STATE_FILE):
+        try:
+            with open(GITHUB_STATUS_STATE_FILE, "r") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError) as e:
+            logger.warning(f"Could not read GitHub state file, resetting: {e}")
+    return {"last_guid": None}
+
+
+def _save_gh_state(state: dict) -> None:
+    with open(GITHUB_STATUS_STATE_FILE, "w") as f:
+        json.dump(state, f)
 
 
 # Decorators for access control
