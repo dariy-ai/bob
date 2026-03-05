@@ -5,9 +5,11 @@ A full-featured bot with access control, system monitoring, and remote managemen
 """
 
 import asyncio
+import html
+import json
 import logging
 import os
-import json
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -73,6 +75,12 @@ def _save_gh_state(state: dict) -> None:
             json.dump(state, f)
     except OSError as e:
         logger.error(f"Could not write GitHub state file: {e}")
+
+
+def _strip_html(text: str) -> str:
+    """Strip HTML tags and unescape HTML entities."""
+    text = re.sub(r'<[^>]+>', '', text)
+    return html.unescape(text).strip()
 
 
 def _escape_md(text: str) -> str:
@@ -616,10 +624,14 @@ async def github_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for item in items:
             title = _escape_md((item.findtext("title") or "").strip())
             pub_date = _escape_md((item.findtext("pubDate") or "").strip())
-            description = _escape_md((item.findtext("description") or "").strip())
+            description = _escape_md(_strip_html(item.findtext("description") or ""))
+            link = (item.findtext("link") or "").strip()
             if len(description) > 200:
                 description = description[:200] + "…"
-            msg += f"*{title}*\n_{pub_date}_\n{description}\n\n"
+            msg += f"*{title}*\n_{pub_date}_\n{description}"
+            if link:
+                msg += f"\n{link}"
+            msg += "\n\n"
 
         await update.message.reply_text(msg, parse_mode="Markdown")
     except Exception as e:
@@ -661,7 +673,7 @@ async def ghstatus_poll(context: ContextTypes.DEFAULT_TYPE) -> None:
         for item in new_items[:3]:
             title = _escape_md((item.findtext("title") or "").strip())
             pub_date = _escape_md((item.findtext("pubDate") or "").strip())
-            description = _escape_md((item.findtext("description") or "").strip())
+            description = _escape_md(_strip_html(item.findtext("description") or ""))
             link = (item.findtext("link") or "https://www.githubstatus.com").strip()
             if len(description) > 300:
                 description = description[:300] + "…"
